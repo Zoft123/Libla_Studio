@@ -160,3 +160,29 @@ test('pointer cancellation and changing layouts discard incomplete selection ges
   assert.equal(crop.canvas.hasPointerCapture(1), false);
   assert.equal(crop.state.enabled, false);
 });
+
+test('auto crop remembers each file, restores a manual crop, and selection or Reset leaves auto mode', () => {
+  const { crop } = fixture(), screen = { x: 0, y: 0, w: 480, h: 272 };
+  crop.open('pw', screen);
+  assert.equal(crop.auto.checked, true);
+  assert.equal(crop.enabled.disabled, true);
+  assert.deepEqual(crop.outputView(), screen);
+  crop.auto.checked = false; crop.auto.onchange();
+  crop.enabled.checked = true; crop.enabled.onchange();
+  for (const [k, value] of Object.entries({ x: 15, y: 25, w: 60, h: 40 })) crop.fields[k].value = value;
+  crop.fields.w.oninput();
+  crop.auto.checked = true; crop.auto.onchange();
+  assert.deepEqual(crop.outputView(), screen);
+  crop.open('unknown'); assert.equal(crop.auto.disabled, true);
+  crop.open('pw', screen); assert.equal(crop.isAuto(), true);
+  crop.auto.checked = false; crop.auto.onchange();
+  assert.deepEqual(crop.outputView(), { x: 15, y: 25, w: 60, h: 40 });
+  crop.auto.checked = true; crop.auto.onchange(); crop.select.onclick();
+  assert.equal(crop.previewView().w, 200);
+  crop.cancel(); assert.equal(crop.isAuto(), true);
+  crop.select.onclick(); crop.canvas.emit('pointerdown', { clientX: 100, clientY: 100 });
+  crop.canvas.emit('pointerup', { clientX: 150, clientY: 130 });
+  assert.equal(crop.isAuto(), false);
+  crop.auto.checked = true; crop.auto.onchange(); crop.reset.onclick();
+  assert.equal(crop.isAuto(), false); assert.equal(crop.outputView().w, 200);
+});

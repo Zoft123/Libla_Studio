@@ -9,6 +9,7 @@
 //    commands = start / loop / stop actions and reorder layers (anything else is a signal for the game).
 import { parsePacket } from '../formats/la2.js';
 import { strcode, latin1 } from '../core/bin.js';
+import { la3Clip, SCISSOR_HASH } from './gameview.js';
 
 export const COMMANDS = new Map(['StartAction', 'StartLoopAction', 'StopAction', 'FrontLayer', 'BackLayer',
   'SwapLayer', 'OffLayer', 'Name'].map(n => [strcode(n), n]));
@@ -366,6 +367,7 @@ export class Scene {
   /** @param la LA2 reader  @param textures {lookup(hash) -> {w, h, ox, oy, iw, ih} | null} */
   constructor(la, textures) {
     this.la = la; this.tx = textures;
+    this.scissor = la.la3 ? la.objects.find(o => o.hash === SCISSOR_HASH) : null;
     this.objs = new Map(la.objects.map(o => [o.id, o]));
     this.order = new Map(la.objects.map((o, i) => [o.id, i]));
     this.children = new Map();
@@ -389,6 +391,7 @@ export class Scene {
   }
   reset() {
     this.state = new Map([...this.initial].map(([k, v]) => [k, v.clone()]));
+    this.overlays = [];
     this.layerPrio = new Map(this.la.layers.map((_, i) => [i, i]));
     this.frame = 0;
     this.timeline = null;
@@ -516,9 +519,8 @@ export class Scene {
   }
 
   // ---- draw list ---------------------------------------------------------------------------------------------
-  /** Primitives in draw order: {kind: 'fan' | 'lines', pts (px), uv (texture px) | null, tex, cols (per vertex
-   *  rgba 0..1), blend, id}. */
-  primitives() {
+  /** Current states including in-progress morphs and runtime composition; never changes committed states. */
+  frameState() {
     const la = this.la;
     // states for this frame: committed state plus morphs in progress
     let state = this.state;
@@ -536,6 +538,17 @@ export class Scene {
       state = new Map(base);
       this.patch((id, fn) => { const st = base.get(id); if (st) { const c = st.clone(); fn(c); state.set(id, c); } });
     }
+    return state;
+  }
+
+  /** Peace Walker's clip includes hidden marker states and parent animation, independent of editor visibility. */
+  gameClip() {
+    return this.la.la3 ? la3Clip(this.objs, this.frameState(), this.scissor) : null;
+  }
+
+  /** Primitives in draw order: {kind, pts (px), uv, tex, cols (RGBA 0..1), blend, id}. */
+  primitives() {
+    const la = this.la, state = this.frameState();
     const { prio, off: layerOff } = this._layers();
     const off = new Set([...layerOff.map((o, i) => o ? i : -1).filter(i => i >= 0), ...this.hiddenLayers]);
     const out = [];

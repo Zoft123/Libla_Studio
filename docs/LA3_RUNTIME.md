@@ -114,6 +114,34 @@ The previous implementation multiplied by DDS dimensions. For example, a 48-row 
 can live in a 128-row DDS allocation. Multiplying its 0.75 height by 128 sampled 96 rows and selected the wrong
 glyphs; multiplying by 64 samples the correct 48. The fix uses format metadata, with no image-content heuristic.
 
+## Automatic game-view cropping (PS3 trace, 2026-11-29)
+
+The same NPUB30611 executable identified above supplies an explicit LA3 clip contract. Constructor
+`0x214268` initializes instance `+276/+278/+280/+282` to the logical corners `(0,0)-(480,272)`, then
+looks up object hash `0xBAEB7C` (`StrCode24("SCISSOR")`) through `0x2117F4` and binds it through `0x211130`
+at instance `+284`. This is a convention enforced by the executable, rather than an artwork-size heuristic.
+
+Both draw paths (`0x1FAD90` and `0x206AD0`) calculate the bound object's current transformed bounds through
+`0x216CA8`, including ancestors regardless of marker visibility. They truncate 1/16-pixel coordinates to
+integer layout pixels and clamp the corners to 480 x 272 through `0x210FAC`. `0xC513AC` emits the scissor;
+`0xC20850` scales it to the PS3 virtual resolution 1440 x 816 (`0xC25F6C`), preserving the logical coordinate space.
+
+The 5,938 loose layout occurrences contain 98 SCISSOR markers, all version-7 Boxes: 73 `pw_demotelop`,
+3 `pw_install_progress`, 10 `pw_pausemenu_option_string`, and 12 `pw_cutin` / slot `6ffc12` layouts.
+The option-string marker is hidden and selects `(87,39,119,height)` with heights 16,31,...,211.
+The telop/install markers expand from zero width/height. Cutin parents animate the clipping position.
+
+Studio's Auto crop uses a fixed 480 x 272 output and evaluates this clip on each frame in preview and exports.
+It reads animation state separately from the visible primitive list. Zero-area logical clips draw no artwork;
+changing the selected action clears previous morph overlays. GPU checks verify clear/reset, empty clips,
+zoom and cropped origins. Generated fixtures cover hidden markers, morphs, parent motion, rotation and
+signed scale; the supplied 98 marker files were also checked over 410 related actions and 2,460 frame samples.
+
+This implements the default file-driven contract. `0xE9C64` (Soliton/map setup), `0xF0A50` and `0xF40DC`
+change clip bindings or set explicit rectangles from game state. Studio does not infer those overrides or
+external component placement. Exact GPU handling of degenerate inclusive end-coordinate command packing
+has not been replayed in game; Studio gives zero-area clips their logical empty-area interpretation.
+
 ## Verification limits
 
 Synthetic regression tests cover the version-dependent tables, blend modes, raw angles, signed scale,

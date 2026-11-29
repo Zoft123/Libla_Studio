@@ -4,6 +4,7 @@
 //   add     src * srcAlpha + dst
 //   sub     dst - src * srcAlpha        (reverse subtract)
 //   none    blending off (opaque)
+import { scissorPixels } from './viewport.js';
 
 const VS = `#version 300 es
 in vec2 aPos; in vec2 aUV; in vec4 aCol;
@@ -97,16 +98,22 @@ export class Renderer {
 
   /**
    * Draw a frame. view {x, y, w, h} in layout px, scale, bg [r, g, b, (a)] 0..255; textures(hash) -> {key, image()}.
-   * The canvas is resized to view * scale.
+   * The canvas is resized to view * scale. Optional clip (layout px) affects drawing, including empty rectangles,
+   * while the view and output dimensions stay fixed across an animation.
    */
-  draw(prims, view, scale, bg, textures, outline = null) {
+  draw(prims, view, scale, bg, textures, outline = null, clip = null) {
     const gl = this.gl;
     const W = Math.max(1, Math.round(view.w * scale)), H = Math.max(1, Math.round(view.h * scale));
     if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
     gl.viewport(0, 0, W, H);
+    gl.disable(gl.SCISSOR_TEST);                       // clear the entire output, including last frame's clip
     const a = (bg[3] ?? 255) / 255;                  // the canvas holds premultiplied colour
     gl.clearColor(bg[0] / 255 * a, bg[1] / 255 * a, bg[2] / 255 * a, a);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    if (clip) {
+      const r = scissorPixels(view, clip, W, H);
+      gl.enable(gl.SCISSOR_TEST); gl.scissor(r.x, r.y, r.w, r.h);
+    }
     gl.useProgram(this.prog);
     gl.bindVertexArray(this.vao);
     gl.uniform4f(this.loc.view, view.x, view.y, 2 / view.w, 2 / view.h);
@@ -159,6 +166,7 @@ export class Renderer {
     }
     flush();
     if (outline && outline.length) this._outline(outline, view, scale);
+    gl.disable(gl.SCISSOR_TEST);
   }
 
   /** Pink outlines (selected object and its children), drawn as thin lines over the frame. */

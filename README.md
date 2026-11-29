@@ -56,6 +56,9 @@ data is included in this repository.
   from Settings).
 - MGS4's Flash-converted movies (`slotdat/slot_flash`) open showing their 320 × 180 stage, the part the game puts on
   screen; artwork waiting off stage stays out of view. **Reset** in the crop bar shows the whole layout.
+- **Auto crop** opens Peace Walker LA3 layouts on the game's 480 × 272 logical screen and follows their
+  `SCISSOR` viewing area, including hidden markers, animated reveals and moving parents. Preview and exports
+  keep a fixed canvas while that viewing area changes. Untick Auto crop or click **Reset** to inspect off-screen art.
 - Playback that follows the game's engine (libla): 300 ticks per second, updates in game-frame steps, actions started
   by commands on the same update grid, starts of already-playing actions ignored, layer commands with the engine's
   priority rules. Speed 0.1×–2×, loop, once and ping-pong modes, tick stepping and scrubbing.
@@ -170,6 +173,7 @@ python3 -m http.server 8000
 | **Folders / Files** | Folders that contain LA2 data, then the layouts in the selected folder (loose files and `.dar` entries). Tick *subfolders* to include everything below. |
 | **Toolbar** | Action, also play (extra looping actions), play, frame (drag, or type a tick and press Enter), play mode, freeze last frame, speed (1× = the game's 300 ticks per second), zoom (*fit* scales to the window), transparent / solid background colour, drag-to-move. |
 | **Crop** | Enable a custom viewport, enter X / Y / W / H, select an area by dragging, or reset to the full layout. Applies to the live view and exports. |
+| **Auto crop** | Use the known game screen for Peace Walker LA3 and MGS4 Flash movies. Peace Walker's animated clipping applies to the live view and every export. |
 | **Export / Save** | Animation export, frame PNG, undo / redo / revert, save `.la2`, `.dar` and edited textures. |
 | **Objects** | The object tree. Untick to hide in the preview only; add new objects at the root. |
 | **Properties** | Fields of the selected object, duplicate / delete, add child objects, raw packet editor. |
@@ -191,6 +195,14 @@ press Play again to watch the cropped animation. **Esc** or **Cancel crop** keep
 You can also tick **Crop** and enter **X**, **Y**, **W**, and **H** in layout pixels, including negative
 coordinates. Numeric changes update the live view while playback continues. **Reset** restores the full
 layout. Each file remembers its crop until the page is reloaded; undo/redo of layout edits keeps it.
+
+**Auto crop** starts enabled for recognized Peace Walker LA3 layouts and MGS4 Flash movies. The X / Y / W / H
+fields show the fixed game screen while Auto crop is on. Turning it off restores your manual crop, if any.
+Selecting a new area switches to manual cropping; cancelling selection preserves Auto crop. Files without a
+known screen keep manual cropping available. For Peace Walker, a `SCISSOR` marker controls what is drawn inside
+the 480 × 272 output; it can be hidden or animated down to an empty area. This preserves the position and timing
+of reveals instead of resizing the output every frame. Some maps and menus additionally depend on placement
+and clipping overrides supplied by the running game; those overrides are not inferred from a standalone file.
 
 The same crop is used for frame PNG, WebP, APNG, and video exports. Zoom still controls output resolution:
 choose zoom **1** to export the entered width and height in pixels. Video exports round odd dimensions up

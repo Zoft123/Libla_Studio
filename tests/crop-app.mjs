@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { Scene } from '../js/engine/scene.js';
 import { Model } from '../js/formats/model.js';
+import { Renderer } from '../js/engine/gl.js';
+import { gameViewFixture } from './fixtures/la3-gameview.mjs';
 
 const elements = new Map(), downloads = [], blobs = new Map();
 const gl = new Proxy({}, { get(_obj, key) {
@@ -78,3 +80,34 @@ assert.equal(get('cropEnabled').disabled, false); assert.equal(get('cropSelect')
 get('cropSelect').onclick(); assert.equal(crop.selecting, true);
 crop.cancel();
 console.log('PASS: opening a parsed LA2 enables Crop, Select area and Reset, and selection starts.');
+
+// Real LA3 parsing must enable Auto crop, propagate hidden animated clips, and keep all export sizes fixed.
+const pwFile = { id: 'pw.la3', path: 'pw.la3' };
+S.files = [pwFile];
+S.lib.la2Bytes = async () => gameViewFixture({ rect: [0, 0, 0, 272], rectTo: [0, 0, 480, 272], duration: 10 });
+const originalDraw = Renderer.prototype.draw, draws = [];
+Renderer.prototype.draw = function (...args) {
+  draws.push({ view: args[1], clip: args[6] }); return originalDraw.apply(this, args);
+};
+await window.__la2.openFile(pwFile);
+assert.equal(get('cropAuto').disabled, false); assert.equal(get('cropAuto').checked, true);
+assert.deepEqual(crop.outputView(), { x: 0, y: 0, w: 480, h: 272 });
+get('action').value = '0'; get('action').onchange();
+assert.deepEqual(draws.at(-1).clip, { x: 0, y: 0, w: 0, h: 272 });
+get('frame').value = '5'; render();
+assert.deepEqual(draws.at(-1).clip, { x: 0, y: 0, w: 240, h: 272 });
+const before = downloads.length;
+get('exportPng').onclick();
+for (const fmt of ['apng', 'webp-lossless', 'av1-444']) { get('exportFmt').value = fmt; await get('exportAnim').onclick(); }
+assert.ok(draws.some(d => d.clip?.w === 480));
+for (const { blob } of downloads.slice(before)) {
+  const bytes = new DataView(await blob.arrayBuffer());
+  assert.equal(bytes.getUint32(16), 480); assert.equal(bytes.getUint32(20), 272);
+}
+assert.equal(downloads.length - before, 4);
+get('cropAuto').checked = false; get('cropAuto').onchange();
+assert.equal(draws.at(-1).clip, null);
+get('cropSelect').onclick(); assert.equal(draws.at(-1).clip, null);
+crop.cancel();
+Renderer.prototype.draw = originalDraw;
+console.log('PASS: LA3 Auto crop uses animated hidden clips in preview and every export, with fixed 480 × 272 output.');

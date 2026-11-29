@@ -9,6 +9,7 @@ import { encrypt } from '../formats/mgo2crypt.js';
 import { Scene, Timeline, COMMANDS, TICKS_PER_SECOND, isRuntimeTextField } from '../engine/scene.js';
 import { Renderer } from '../engine/gl.js';
 import { CropControls } from './crop.js';
+import { LA3_SCREEN } from '../engine/gameview.js';
 import { layoutPoint } from '../engine/viewport.js';
 import { playbackMode, exportSchedule } from '../engine/playback.js';
 import { WebPWriter, APNGWriter, VideoWriter, VIDEO_FORMATS, videoFormats, encodePNG, webpSupported } from '../engine/export.js';
@@ -208,7 +209,7 @@ async function openFile(f, keep = null) {
     if (!keep) { S.sel = null; S.hideObj = new Set(); S.hideLayer = new Set(); }
     S.scene.hidden = S.hideObj; S.scene.hiddenLayers = S.hideLayer; S.scene.showGuides = !!settings.guides;
     S.scene.showPlaceholders = !!settings.placeholders;
-    cropControls.open(f.id, flashStage(la, f.path));
+    cropControls.open(f.id, la.la3 ? LA3_SCREEN : flashStage(la, f.path));
     const pd = $('#action');
     pd.innerHTML = '<option value="-1">Initial state</option>' + la.actions.map((a, i) => {
       const h = la.actionHash.get(i);
@@ -385,7 +386,8 @@ function render(dragOffset = null, withOutline = true) {
     const ids = subtree(S.la.objects[S.sel].id);
     outline = prims.filter(p => ids.has(p.id)).map(p => p.pts.map(([x, y]) => dragOffset ? [x + dragOffset[0], y + dragOffset[1]] : [x, y]));
   }
-  renderer.draw(prims, cropControls.previewView(), scaleNow(), bgColor(), texSource, outline);
+  renderer.draw(prims, cropControls.previewView(), scaleNow(), bgColor(), texSource, outline,
+    cropControls.isAuto() && !cropControls.selecting ? S.scene.gameClip() : null);
   cropControls.drawGuide();
 }
 
@@ -624,7 +626,7 @@ $('#exportAnim').onclick = async () => {
     const r = new Renderer(canvas);
     const timing = exportSchedule(tl.length(), +$('#fps').value);
     const frames = timing.count;
-    const scale = scaleNow(), view = cropControls.outputView(), bg = bgColor();
+    const scale = scaleNow(), view = cropControls.outputView(), bg = bgColor(), auto = cropControls.isAuto();
     const W = Math.max(1, Math.round(view.w * scale)), H = Math.max(1, Math.round(view.h * scale));
     let kind = video ? 'video' : fmt.startsWith('webp') ? 'webp' : 'apng';
     if (video) {
@@ -644,7 +646,7 @@ $('#exportAnim').onclick = async () => {
       if (exportCancel) { if (writer && writer.abort) await writer.abort(); msg('export cancelled'); return; }
       const { frame: f, duration: dur } = timing.at(i);
       scene.seek(f);
-      r.draw(scene.primitives(), view, scale, bg, texSource);
+      r.draw(scene.primitives(), view, scale, bg, texSource, null, auto ? scene.gameClip() : null);
       if (kind === 'video') { await writer.add(canvas, solidBgColor(), dur); distinct++; }
       else {
         const px = r.pixels();
