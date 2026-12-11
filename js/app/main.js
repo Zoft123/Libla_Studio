@@ -20,7 +20,7 @@ import { gamePlan } from './gameplan.js';
 import { GameText } from './gametext.js';
 import { SYS_PREFIX, systemImage } from '../engine/systext.js';
 import * as session from './session.js';
-import { WeaponSelect, isWeaponSelect, defaultConfig, parseList, ROWS, CHARACTERS, ICON_NAMES, UNIQUE_OWNER } from './weaponselect.js';
+import { WeaponSelect, isWeaponSelect, defaultConfig, parseList, ROWS, CHARACTERS, RULES, PARTS, ICON_NAMES, UNIQUE_OWNER } from './weaponselect.js';
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -202,7 +202,8 @@ async function openFile(f, keep = null) {
     S.ws = null;
     if (isWeaponSelect(la)) {
       $('#busy').textContent = 'loading weapon icons…';
-      S.ws = new WeaponSelect(S.lib, dirname(f.path), la);
+      S.ws = new WeaponSelect(S.lib, S.gameText, dirname(f.path), la);
+      S.ws.lang = wsLang();
       await S.ws.load(wsCfg, S.texEdits);
       if (g !== S.gen) return;
       S.ws.apply(S.scene, wsCfg);
@@ -221,7 +222,9 @@ async function openFile(f, keep = null) {
     $('#alsoAdd').innerHTML = '<option value="">+ also play…</option>' + pd.innerHTML.replace(/^<option value="-1">Initial state<\/option>/, '');
     if (keep) { pd.value = keep.action; S.also = S.also.filter(a => a.action < la.actions.length); S.sel = keep.sel !== null && keep.sel < la.objects.length ? keep.sel : null; S.tab = keep.tab; }
     else {
-      pd.value = '-1'; S.also = gamePlan(la, f.entry || f.path, -1);
+      // the Weapon Select screen opens with its open action and the actions its code plays
+      const open = S.ws && wsCfg.enabled ? S.ws.openAction() : undefined;
+      pd.value = open !== undefined ? String(open) : '-1'; S.also = planFor(+pd.value);
       // most Peace Walker layouts start hidden (or fully transparent) and are shown by an action: open those on their
       // first action
       if (la.la3 && la.actions.length && !S.scene.primitives().some(p => p.cols.some(c => c[3] > 0))) pd.value = '0';
@@ -242,6 +245,14 @@ async function openFile(f, keep = null) {
     console.error(e);
   } finally { busy(-1); }
 }
+
+/** Actions to play with action `a`: the game's companions (gameplan.js), plus the Weapon Select screen's. */
+function planFor(a) {
+  const p = gamePlan(S.la, S.file.entry || S.file.path, a);
+  if (S.ws && wsCfg.enabled) for (const e of S.ws.plan(wsCfg)) if (e.action !== a && !p.some(o => o.action === e.action)) p.push(e);
+  return p;
+}
+const wsLang = () => { const l = +$('#gclLang').value; return l >= 0 ? l : 1; };
 
 // ---- game text: what the stage script writes into the layout (js/app/gametext.js) ------------------------------
 if (settings.gclLang !== undefined) $('#gclLang').value = String(settings.gclLang);
@@ -271,7 +282,9 @@ async function applyGameText(la, f) {
 }
 const gameTextChanged = async () => {
   if (!S.la || !S.file) return;
-  stop(); await applyGameText(S.la, S.file); loadTimeline(); render();
+  stop(); await applyGameText(S.la, S.file);
+  if (S.ws) { S.ws.lang = wsLang(); S.ws.apply(S.scene, wsCfg); }
+  loadTimeline(); render();
 };
 $('#gclLang').onchange = () => { settings.gclLang = +$('#gclLang').value; saveSettings(); gameTextChanged(); };
 $('#gclSrc').onchange = () => { S.gclPick = $('#gclSrc').value; gameTextChanged(); };
@@ -295,7 +308,7 @@ function loadTimeline() {
   ev.hidden = !(runs.length || evs.length || tl.runs[0].loop);
 }
 $('#events').onclick = e => { const d = e.target.closest('[data-fr]'); if (d) { stop(); $('#frame').value = d.dataset.fr; render(); } };
-$('#action').onchange = () => { stop(); $('#frame').value = 0; if (S.la) { S.also = gamePlan(S.la, S.file.entry || S.file.path, +$('#action').value); drawAlso(); } loadTimeline(); render(); if (S.tab === 'keys') showTab(); };
+$('#action').onchange = () => { stop(); $('#frame').value = 0; if (S.la) { S.also = planFor(+$('#action').value); drawAlso(); } loadTimeline(); render(); if (S.tab === 'keys') showTab(); };
 $('#pmode').onchange = () => { stop(); loadTimeline(); render(); };
 
 // MGS4's Flash-converted movies (slotdat/slot_flash) are authored on a 320 × 180 px stage that the game draws
@@ -786,47 +799,66 @@ async function updateWeapons() {
   if (!S.ws) return;
   saveWsCfg();
   busy(1, 'loading weapon icons…');
-  try { await S.ws.load(wsCfg, S.texEdits); S.ws.apply(S.scene, wsCfg); render(); }
-  finally { busy(-1); }
+  try {
+    S.ws.lang = wsLang();
+    await S.ws.load(wsCfg, S.texEdits);
+    S.ws.apply(S.scene, wsCfg);
+    stop(); S.also = planFor(+$('#action').value); drawAlso(); loadTimeline(); render();
+  } finally { busy(-1); }
   if (S.tab === 'weapons') showTab();
 }
-const weaponName = id => (ICON_NAMES[id] || '').replace(/^(wp|sp)icon_(b_)?/, '') || (id ? '#' + id : 'none');
+const weaponName = id => {
+  const s = S.ws?.weaponName(id);
+  return s && s.length ? latin1.decode(s) : (ICON_NAMES[id] || '').replace(/^(wp|sp)icon_(b_)?/, '') || (id ? '#' + id : 'none');
+};
 function tabWeapons(P) {
-  const rows = S.ws.rows(wsCfg);
-  const missing = [...S.ws.missing];
+  const ws = S.ws, rows = ws.rows(wsCfg), sel = ws.selection(wsCfg, rows), section = ws.section(wsCfg, rows), base = ws.base(wsCfg);
+  const missing = [...ws.missing];
+  const fromScript = wsCfg.source === 'script' && ws.script;
+  const opt = (v, cur, n) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${esc(n)}</option>`;
   P.innerHTML = `<div class="pad">
-    <div class="dim small">The game fills this screen at runtime: each weapon is its own <code>wpicon_*.la2</code> layout,
-      placed in the row cells the way MGO2 does it. The lists use the stage script's format
-      (<code>[d7cbe5] -group N -wp_id &lt;id&gt; &lt;cost&gt; …</code>): paste a <code>-wp_id</code> list or a whole command.</div>
+    <div class="dim small">The game fills this screen at runtime: each weapon is its own <code>wpicon_*.la2</code> layout, placed
+      on the row cells, and the screen's actions are played the way MGO2's code plays them.
+      ${ws.script ? `Lists from <code>${esc(ws.script.path.split('/').slice(-3).join('/'))}</code>.` : 'No stage script with weapon lists in this folder: the lists below are used.'}</div>
     <div class="addrow"><label><input type="checkbox" id="wsOn" ${wsCfg.enabled ? 'checked' : ''}> show weapons</label>
-      <label>character <select id="wsChar">${CHARACTERS.map(([v, n]) => `<option value="${v}" ${wsCfg.character === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label></div>
-    <div class="addrow"><label><input type="checkbox" id="wsDp" ${wsCfg.drebin ? 'checked' : ''}> Drebin Points mode</label>
-      <label>budget <input id="wsBudget" value="${wsCfg.budget}" style="width:70px"></label>
+      <label>lists <select id="wsSrc">${opt('script', wsCfg.source, 'stage script')}${opt('custom', wsCfg.source, 'pasted below')}</select></label></div>
+    <div class="addrow"><label>rule <select id="wsRule">${RULES.map(([v, n]) => opt(v, wsCfg.rule, v + ' ' + n)).join('')}</select></label>
+      <label>character <select id="wsChar">${CHARACTERS.map(([v, n]) => opt(v, wsCfg.character, n)).join('')}</select></label></div>
+    <div class="addrow"><label><input type="checkbox" id="wsDp" ${wsCfg.drebin ? 'checked' : ''}> Drebin Points</label>
+      <label>points <input id="wsBudget" value="${wsCfg.budget}" style="width:70px"></label>
       <label>cost × <input id="wsMult" value="${wsCfg.mult}" style="width:50px"></label></div>
     ${missing.length ? `<div class="warn small">icon layouts not found in this folder or its dl/p twin: ${missing.map(esc).join(', ')}</div>` : ''}
   </div>` + ROWS.map((r, i) => {
-    const list = rows[i], at = wsCfg.scroll[i] || 0, max = Math.max(0, list.length - 6);
-    const shown = list.slice(at, at + 6).map(([id, c]) => `${esc(weaponName(id))}${UNIQUE_OWNER.has(id) ? '*' : ''} (${c})`).join(' · ');
-    return `<div class="section"><h3>${r.name} <span class="dim small">${list.length} weapons</span></h3>
-      <textarea data-wsl="${i}" rows="3" style="width:100%" spellcheck="false">${esc(wsCfg.lists[i])}</textarea>
-      <div class="addrow">scroll <input type="range" data-wss="${i}" min="0" max="${max}" value="${Math.min(at, max)}" ${max ? '' : 'disabled'}>
-        <span class="dim small">${at + 1}–${Math.min(list.length, at + 6)} of ${list.length}</span></div>
-      <div class="dim small">${shown || 'empty'}</div></div>`;
-  }).join('') + `<div class="pad"><button id="wsReset">Reset to the stage scripts' default lists</button>
+    const list = rows[i], id = list[sel[i]]?.[0] || 0, parts = base.custom.get(id) || [];
+    return `<div class="section"><h3><label><input type="radio" name="wsSec" value="${i}" ${section === i ? 'checked' : ''}> ${r.name}</label>
+      <span class="dim small">${list.length} entries</span></h3>
+      <div class="addrow">selected <select data-wssel="${i}">${list.map(([w, c], k) => opt(k, sel[i], `${k}: ${weaponName(w)}${UNIQUE_OWNER.has(w) ? '*' : ''} (${c})`)).join('')}</select></div>
+      ${i < 2 && parts.length ? `<div class="addrow small">equipped ${parts.map(([b]) => `<label><input type="checkbox" data-wspart="${i}" value="${b}" ${(wsCfg.parts[i] || 0) & b ? 'checked' : ''}> ${esc((PARTS.find(p => p[0] === b) || [0, '#' + b])[1])}</label>`).join(' ')}</div>` : ''}
+      ${fromScript ? '' : `<textarea data-wsl="${i}" rows="3" style="width:100%" spellcheck="false">${esc(wsCfg.lists[i])}</textarea>`}</div>`;
+  }).join('') + `<div class="pad"><button id="wsReset">Reset</button>
     <div class="dim small">* unique weapons: the game keeps them only for their character (Meryl, Johnny, …).</div></div>`;
   const num = (v, d) => Number.isFinite(+v) ? +v : d;
+  const resetSel = () => { wsCfg.sel = [null, null, null]; wsCfg.parts = [0, 0]; };
   $('#wsOn').onchange = e => { wsCfg.enabled = e.target.checked; updateWeapons(); };
-  $('#wsChar').onchange = e => { wsCfg.character = +e.target.value; wsCfg.scroll = [0, 0, 0]; updateWeapons(); };
-  $('#wsDp').onchange = e => { wsCfg.drebin = e.target.checked; updateWeapons(); };
+  $('#wsSrc').onchange = e => { wsCfg.source = e.target.value; resetSel(); updateWeapons(); };
+  $('#wsRule').onchange = e => { wsCfg.rule = +e.target.value; resetSel(); updateWeapons(); };
+  $('#wsChar').onchange = e => { wsCfg.character = +e.target.value; resetSel(); updateWeapons(); };
+  $('#wsDp').onchange = e => { wsCfg.drebin = e.target.checked; resetSel(); updateWeapons(); };
   $('#wsBudget').onchange = e => { wsCfg.budget = num(e.target.value, 0); updateWeapons(); };
   $('#wsMult').onchange = e => { wsCfg.mult = num(e.target.value, 250); updateWeapons(); };
+  P.querySelectorAll('[name="wsSec"]').forEach(r => r.onchange = () => { wsCfg.section = +r.value; updateWeapons(); });
+  P.querySelectorAll('[data-wssel]').forEach(t => t.onchange = () => {
+    const i = +t.dataset.wssel; wsCfg.sel[i] = +t.value; if (i < 2) wsCfg.parts[i] = 0; updateWeapons();
+  });
+  P.querySelectorAll('[data-wspart]').forEach(t => t.onchange = () => {
+    const i = +t.dataset.wspart, b = +t.value; wsCfg.parts[i] = t.checked ? (wsCfg.parts[i] | b) : (wsCfg.parts[i] & ~b); updateWeapons();
+  });
   P.querySelectorAll('[data-wsl]').forEach(t => t.onchange = () => {
     const i = +t.dataset.wsl;
     if (!parseList(t.value).length && t.value.trim()) { msg('No "<id> <cost>" pairs found in that list', true); return; }
-    wsCfg.lists[i] = t.value.trim(); wsCfg.scroll[i] = 0; updateWeapons();
+    wsCfg.lists[i] = t.value.trim(); wsCfg.sel[i] = null; updateWeapons();
   });
-  P.querySelectorAll('[data-wss]').forEach(r => r.oninput = () => { wsCfg.scroll[+r.dataset.wss] = +r.value; updateWeapons(); });
-  $('#wsReset').onclick = () => { Object.assign(wsCfg, defaultConfig(), { budget: wsCfg.budget, mult: wsCfg.mult }); updateWeapons(); };
+  $('#wsReset').onclick = () => { Object.assign(wsCfg, defaultConfig()); updateWeapons(); };
 }
 
 function tabObjects(P) {

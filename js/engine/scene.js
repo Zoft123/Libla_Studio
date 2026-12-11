@@ -390,8 +390,10 @@ export class Scene {
     }
     this.hidden = new Set();
     this.hiddenLayers = new Set();
-    // runtime composition (e.g. the Weapon Select screen): patch(set) overrides object states at draw time,
-    // attached scenes ({primitives()}) are drawn after this one
+    // runtime composition (e.g. the Weapon Select screen): setup(set) changes the states playback starts from (what
+    // game code sets before the actions run), patch(set) overrides object states at draw time; attached scenes are
+    // drawn after this one, or before it ({scene, under: true}); {follow: true} plays theirs on this one's frames
+    this.setup = null;
     this.patch = null;
     this.attached = [];
     this.initial = new Map();
@@ -404,6 +406,7 @@ export class Scene {
   }
   reset() {
     this.state = new Map([...this.initial].map(([k, v]) => [k, v.clone()]));
+    if (this.setup) this.setup((id, fn) => { const st = this.state.get(id); if (st) fn(st); });
     this.overlays = [];
     this.layerPrio = new Map(this.la.layers.map((_, i) => [i, i]));
     this.frame = 0;
@@ -618,9 +621,13 @@ export class Scene {
     };
     for (const root of this.children.get(0) || []) walk(root, [1, 0, 0, 0, 1, 0], [1, 1, 1, 1]);
     out.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
-    const prims = out.map(e => e[3]);
-    for (const a of this.attached) for (const p of a.primitives()) prims.push({ ...p, id: -1, ext: true });
-    return prims;
+    const prims = out.map(e => e[3]), under = [];
+    for (const a of this.attached) {
+      const sc = a.scene || a;
+      if (a.follow && sc.timeline) sc.seek(this.timeline ? Math.min(this.frame, sc.timeline.length()) : sc.timeline.length());
+      for (const p of sc.primitives()) (a.under ? under : prims).push({ ...p, id: -1, ext: true });
+    }
+    return under.length ? under.concat(prims) : prims;
   }
 
   /** Texture and UVs (atlas px) of a textured object; `inset` for Sprt / RSprt (TriangleStrip UVs are used as is). */

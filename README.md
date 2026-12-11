@@ -82,12 +82,15 @@ data is included in this repository.
 - Incremental playback with snapshots: even MGS4 layouts with millions of keyframes seek instantly.
 
 ### Weapon Select preview (MGO2 / MGA)
-- Opening `second_weponselect2.la2` composes the screen the way the game does at runtime: each weapon's own
-  `wpicon_*.la2` layout is loaded from the stage archives and placed in the primary / secondary / support rows, tinted
-  like the game, with the screen shown as it looks once opened.
-- The **Weapons** tab takes the stage script's lists (`[d7cbe5] -group N -wp_id <id> <cost> …`), scrolls each row,
-  picks the character (unique weapons only appear for their owner, as in the game) and toggles Drebin Points mode
-  (empty first slot, cost labels, over-budget weapons faded). Exports include the weapons.
+- Opening `second_weponselect2.la2` composes the screen the way MGO2's code builds it: it plays the open action and
+  the screen's own actions (section, cursor column, scroll arrows, ATTACH / CUSTOM / BULLET panels, Drebin Points
+  bar), places each weapon's `wpicon_*.la2` layout on the row cells with its equipped attachments, tints lethal
+  weapons red and non-lethal ones blue, draws the selected row over the screen and the others under it with their
+  `second_weponselect2_csr.la2` cursors, and fills weapon names, categories and the DP total from the stage script.
+- The weapon lists are read from the folder's stage script (`[d7cbe5]`, `[986321]`, `[538fd2] -custom`,
+  `[2a363c] -bullet`) for the chosen rule and Drebin Points option, or from pasted lists.
+- The **Weapons** tab sets the rule, character, Drebin Points, selected weapon per row, active row and equipped
+  attachments. Exports include the weapons.
 
 ### Editing
 - Click an object in the preview (or the object tree) to select it; drag it to move, or nudge with
