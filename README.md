@@ -62,10 +62,18 @@ data is included in this repository.
 - Playback that follows the game's engine (libla): 300 ticks per second, updates in game-frame steps, actions started
   by commands on the same update grid, starts of already-playing actions ignored, layer commands with the engine's
   priority rules. Speed 0.1×–2×, loop, once and ping-pong modes, tick stepping and scrubbing.
-- **Also play:** run other actions alongside the selected one, looping, for screens the game builds from several
-  actions at once. MGO2's lobby rule screen (`rule_anime.la2`) gets the game's own pair by default: the soldiers'
-  run cycle and trails (#2b7872) and the goals (#925b6e) keep looping under every rule's action, which only moves
-  the soldiers and switches their poses.
+- **Game companions:** selecting an action also plays the actions the game runs with it, read from MGO2's code
+  (PS3 `MGO2.elf`, PC `savemgo.dll` / `system.dll`) for each layout: actions kept running under the screen (the lobby
+  rule screen's soldiers #2b7872 and goals #925b6e), actions started together, and queued actions that start when
+  the one before them ends. Where the code names none, actions that animate only objects under the selected
+  action's objects are added as inferred companions (dashed). **Also play** adds or removes any action by hand.
+- **Game text:** String fields show the text the game writes into them, in Japanese, English, French, German,
+  Italian or Spanish (**Text**), from the stage script in the opened folder (`scenerio.gcx`, decrypted, or a
+  decompiled `resources.gcl` / `script.gcl`): the script's value lists named after the layout and keyed by object,
+  the groups the code applies to a layout by name, the rows MGO2's screen code writes into objects, and text that
+  script actors place with `-layout` / `-resource` options. Fields the game draws with its system font (layouts
+  reserve them with an `@`-only font) are drawn with a stand-in font. When several stages hold a layout's text, a
+  picker chooses the stage.
 - The view covers everything an action shows, including objects that move outside the layout's starting area.
 - Crop the live view and all exports by dragging an area or entering an exact rectangle. Crop settings stay
   with each layout during the session and do not alter the game's LA2 data.
@@ -230,6 +238,8 @@ to an even size. Cropping changes framing only; it does not move objects or chan
   Extracted `Dar` layouts also find sibling `Qar` TXNs and their parent folder's DLZs. MGO2's
   `o/stage/<name>` and `o/dl/p/stage/<name>` folders are paired automatically. If something is still missing,
   *Search everything* in the Textures tab indexes every archive in the opened folder.
+- **Stage scripts** for game text: the `scenerio.gcx` (or `resources.gcl` with its `script.gcl`) of the layout's own
+  stage folder or the folders above it; when those hold none of its text, every script in the opened folder.
 - **MGS3 HD (PS3)** keeps the layouts' `.tri` files only as empty stubs: each texture is a `<texture hash>.ctxr`
   in the stage's language-neutral `_ps3` folder (`mgs3/us/stage/title/cache` → `mgs3/stage/title/cache/_ps3`),
   redrawn at a higher resolution, and is used in place of the TRI region. Many layouts name TRIs the port no

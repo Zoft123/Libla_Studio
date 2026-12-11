@@ -16,6 +16,9 @@ import { WebPWriter, APNGWriter, VideoWriter, VIDEO_FORMATS, videoFormats, encod
 import { hex, toHex, fromHex, latin1, Reader, strcode } from '../core/bin.js';
 import { replaceTexture } from './texedit.js';
 import { zipSync } from '../vendor/fflate.js';
+import { gamePlan } from './gameplan.js';
+import { GameText } from './gametext.js';
+import { SYS_PREFIX, systemImage } from '../engine/systext.js';
 import * as session from './session.js';
 import { WeaponSelect, isWeaponSelect, defaultConfig, parseList, ROWS, CHARACTERS, ICON_NAMES, UNIQUE_OWNER } from './weaponselect.js';
 
@@ -85,7 +88,7 @@ async function openFS(fs) {
     // packed game data (STAGE.DAT, SLOT.DAT, _zar, STAGEDAT.PDT, .psarc) shows up as folders of its files
     const lib = new Library(new PackFS(fs), settings);
     const n = await lib.scan((k, label) => { $('#busy').textContent = label || `reading folder… ${k} files`; });
-    S.lib = lib; S.dir = null; S.files = []; closeFile();
+    S.lib = lib; S.gameText = new GameText(lib); S.dir = null; S.files = []; closeFile();
     await restoreSession(fs.name);
     const packs = lib.fs.packs.size;
     $('#info').textContent = `${fs.name} · ${n} files` + (packs ? ` (${packs} packed file${packs > 1 ? 's' : ''} read in place)` : '');
@@ -216,13 +219,15 @@ async function openFile(f, keep = null) {
       return `<option value="${i}">Action ${i}${h !== undefined ? ' #' + hex(h) : ''} · ${a.tracks.length} tracks${a.flags ? ' · loops' : ''}</option>`;
     }).join('');
     $('#alsoAdd').innerHTML = '<option value="">+ also play…</option>' + pd.innerHTML.replace(/^<option value="-1">Initial state<\/option>/, '');
-    if (keep) { pd.value = keep.action; S.also = S.also.filter(i => i < la.actions.length); S.sel = keep.sel !== null && keep.sel < la.objects.length ? keep.sel : null; S.tab = keep.tab; }
+    if (keep) { pd.value = keep.action; S.also = S.also.filter(a => a.action < la.actions.length); S.sel = keep.sel !== null && keep.sel < la.objects.length ? keep.sel : null; S.tab = keep.tab; }
     else {
-      pd.value = '-1'; S.also = gameLayers(la);
+      pd.value = '-1'; S.also = gamePlan(la, f.entry || f.path, -1);
       // most Peace Walker layouts start hidden (or fully transparent) and are shown by an action: open those on their
       // first action
       if (la.la3 && la.actions.length && !S.scene.primitives().some(p => p.cols.some(c => c[3] > 0))) pd.value = '0';
     }
+    await applyGameText(la, f);
+    if (g !== S.gen) return;
     drawAlso();
     $('#info').textContent = `${f.id} · ${la.la3 ? '' : 'v' + (la.version & 0xFFFF).toString(16) + ' · '}${formatLabel(la)} · ${la.objects.length} objects · ${la.actions.length} actions · ${la.tex_tbl.length} textures${ed ? ' · edited' : ''}`;
     $('#info').title = f.path + (f.entry ? ' :: ' + f.entry : '');
@@ -237,6 +242,39 @@ async function openFile(f, keep = null) {
     console.error(e);
   } finally { busy(-1); }
 }
+
+// ---- game text: what the stage script writes into the layout (js/app/gametext.js) ------------------------------
+if (settings.gclLang !== undefined) $('#gclLang').value = String(settings.gclLang);
+async function applyGameText(la, f) {
+  const scene = S.scene, src = $('#gclSrc'), lang = +$('#gclLang').value;
+  for (const [id, t] of S.origText || []) { const st = scene.initial.get(id); if (st) st.text = t; }
+  S.origText = new Map(); S.textFrom = new Map();
+  if (la.la3 || !S.gameText || lang < 0) { src.hidden = true; return; }
+  const name = basename(f.entry || f.path);
+  const objects = new Set(la.objects.map(o => o.hash));
+  const list = await S.gameText.candidates(f.path, name, objects, (i, n, p) => { $('#busy').textContent = `looking for ${name}'s text in stage scripts ${i + 1}/${n}: ${p}`; });
+  src.innerHTML = list.map(p => `<option value="${esc(p)}">${esc(p.split('/').slice(-3).join('/'))}</option>`).join('');
+  src.hidden = list.length < 2;
+  if (!list.length) return;
+  const path = list.includes(S.gclPick) ? S.gclPick : list[0];
+  src.value = path;
+  const { out, from } = await S.gameText.texts(path, name, lang, objects);
+  for (const o of la.objects) {
+    const t = out.get(o.hash);
+    if (!t || (o.type !== 10 && o.type !== 11)) continue;
+    const st = scene.initial.get(o.id);
+    if (!st) continue;
+    S.origText.set(o.id, st.text); st.text = t;
+    S.textFrom.set(o.id, from.get(o.hash));
+  }
+  if (S.origText.size) msg(`${S.origText.size} text object${S.origText.size > 1 ? 's' : ''} filled from ${path.split('/').slice(-3).join('/')}`, false);
+}
+const gameTextChanged = async () => {
+  if (!S.la || !S.file) return;
+  stop(); await applyGameText(S.la, S.file); loadTimeline(); render();
+};
+$('#gclLang').onchange = () => { settings.gclLang = +$('#gclLang').value; saveSettings(); gameTextChanged(); };
+$('#gclSrc').onchange = () => { S.gclPick = $('#gclSrc').value; gameTextChanged(); };
 
 // ---- timeline / playback ---------------------------------------------------------------------------------------
 function loadTimeline() {
@@ -257,14 +295,9 @@ function loadTimeline() {
   ev.hidden = !(runs.length || evs.length || tl.runs[0].loop);
 }
 $('#events').onclick = e => { const d = e.target.closest('[data-fr]'); if (d) { stop(); $('#frame').value = d.dataset.fr; render(); } };
-$('#action').onchange = () => { stop(); $('#frame').value = 0; loadTimeline(); render(); if (S.tab === 'keys') showTab(); };
+$('#action').onchange = () => { stop(); $('#frame').value = 0; if (S.la) { S.also = gamePlan(S.la, S.file.entry || S.file.path, +$('#action').value); drawAlso(); } loadTimeline(); render(); if (S.tab === 'keys') showTab(); };
 $('#pmode').onchange = () => { stop(); loadTimeline(); render(); };
 
-// actions the game keeps running under the selected one: the lobby rule screen (rule_anime) loops its soldiers'
-// run cycle (#2b7872) and goals (#925b6e) under every rule's action (MGO2 sub_9BF450), so on their own the
-// soldiers only appear once they stop running
-const GAME_LAYERS = [[0x2b7872, 0x925b6e]];
-const gameLayers = la => (GAME_LAYERS.find(hs => hs.every(h => la.named.has(h))) || []).map(h => la.named.get(h));
 // MGS4's Flash-converted movies (slotdat/slot_flash) are authored on a 320 × 180 px stage that the game draws
 // full screen: they sit in slot_flash folders and most carry a stage-sized Quad / RSprt at the origin (some with a
 // few px of overscan). Anything past the stage is off screen, so the view starts cropped to it (Reset shows all).
@@ -283,20 +316,21 @@ function flashStage(la, path) {
   return null;
 }
 function drawAlso() {
-  $('#alsoList').innerHTML = S.also.map(i => {
+  $('#alsoList').innerHTML = S.also.map(({ action: i, why, inferred, after, loop }) => {
     const h = S.la.actionHash.get(i);
-    return `<span class="chip" title="Plays alongside the selected action, looping">${i}${h !== undefined ? ' #' + hex(h) : ''}<button data-rm="${i}" aria-label="Stop playing action ${i} alongside">×</button></span>`;
+    const title = (why ? why[0].toUpperCase() + why.slice(1) : 'Plays alongside the selected action') + (loop === true ? ', looping' : '');
+    return `<span class="chip${inferred ? ' inferred' : ''}" title="${esc(title)}">${after !== undefined ? '→ ' : ''}${i}${h !== undefined ? ' #' + hex(h) : ''}<button data-rm="${i}" aria-label="Stop playing action ${i} alongside">×</button></span>`;
   }).join('');
 }
 const alsoChanged = () => { stop(); drawAlso(); loadTimeline(); render(); };
 $('#alsoAdd').onchange = () => {
   const v = $('#alsoAdd').value, i = +v;
   $('#alsoAdd').value = '';
-  if (v !== '' && S.la && !S.also.includes(i)) { S.also.push(i); alsoChanged(); }
+  if (v !== '' && S.la && !S.also.some(a => a.action === i)) { S.also.push({ action: i, loop: true }); alsoChanged(); }
 };
 $('#alsoList').onclick = e => {
   const b = e.target.closest('[data-rm]');
-  if (b) { S.also = S.also.filter(i => i !== +b.dataset.rm); alsoChanged(); }
+  if (b) { S.also = S.also.filter(a => a.action !== +b.dataset.rm); alsoChanged(); }
 };
 $('#frame').oninput = () => render();
 $('#frameNum').onchange = () => {
@@ -364,6 +398,7 @@ function scaleNow() {
   return Math.max(0.125, Math.floor(Math.min((st.clientWidth - 28) / b.w, (st.clientHeight - 28) / b.h) * 8) / 8);
 }
 const texSource = h => {
+  if (typeof h === 'string' && h.startsWith(SYS_PREFIX)) return { key: h, image: () => systemImage(h) };
   const key = S.lib.imageKey(h);
   return key ? { key, image: () => S.lib.image(h) } : null;
 };

@@ -7,6 +7,7 @@
 //    objects in file order. Children inherit position, rotation, scale and colour from Nul / Ctrl parents.
 //  - Keys: set = apply a status block, morph = interpolate to it over n frames, wait = hold n frames,
 //    commands = start / loop / stop actions and reorder layers (anything else is a signal for the game).
+import { isPlaceholderFont, systemText } from './systext.js';
 import { parsePacket } from '../formats/la2.js';
 import { strcode, latin1 } from '../core/bin.js';
 import { la3Clip, SCISSOR_HASH } from './gameview.js';
@@ -236,11 +237,14 @@ const LAYER_ON = 0xF286B2;                 // name unknown: clears the object's 
 
 export class Timeline {
   /** mode for the first action: 'auto' (its loop flag), 'loop', 'once', 'pingpong'. `also`: actions that play
-   *  alongside it, looping from tick 0, for screens the game composes from several actions at once. `step`: ticks
-   *  per game update; libla only ever evaluates actions at those steps. */
+   *  alongside it, for screens the game composes from several actions at once: an action index (loops from tick 0)
+   *  or { action, loop: true | false | 'auto' (its loop flag), after: action index } where `after` starts it when
+   *  that action's run ends, like libla's action queue (never, if that one loops). `step`: ticks per game update;
+   *  libla only ever evaluates actions at those steps. */
   constructor(la, root, mode = 'auto', { also = [], horizon = 20000, step = GAME_STEP } = {}) {
     this.la = la; this.root = root; this.mode = mode; this.horizon = horizon; this.step = step;
-    this.also = also.filter(a => a !== root && la.actions[a]);
+    this.also = also.map(a => typeof a === 'number' ? { action: a, loop: true } : a)
+      .filter(a => a.action !== root && la.actions[a.action]);
     this.compiled = new Map();
     this.len = la.actions.map((_, i) => Math.max(0, ...this.tracks(i).map(trackLength)));
     // schedule far enough for the first action (and a ping-pong round trip of it)
@@ -280,8 +284,17 @@ export class Timeline {
   _schedule() {
     const K = this.step;
     const rootLoop = { auto: this.loops(this.root), loop: true, once: false, pingpong: true }[this.mode] ?? false;
-    this.runs = [{ action: this.root, start: 0, stop: null, loop: rootLoop, root: true },
-      ...this.also.map(action => ({ action, start: 0, stop: null, loop: true }))];
+    this.runs = [{ action: this.root, start: 0, stop: null, loop: rootLoop, root: true }];
+    for (const a of this.also) {
+      const loop = a.loop === 'auto' ? this.loops(a.action) : !!a.loop;
+      let start = 0;
+      if (a.after !== undefined) {
+        const prev = [...this.runs].reverse().find(r => r.action === a.after);
+        if (!prev || prev.loop) continue;
+        start = prev.start + this.runPeriod(prev);
+      }
+      this.runs.push({ action: a.action, start, stop: null, loop });
+    }
     this.events = []; this.layerOps = [];
     const heap = [];
     const addRun = run => {
@@ -684,6 +697,17 @@ export class Scene {
     const [space, mode, fid] = st.layout;
     const font = la.fonts[fid > 0 ? fid - 1 : 0] || la.fonts[0];
     if (!this.showPlaceholders && (la.la3 ? isLa3RuntimeText(st.text) : isRuntimeTextField(font, st.text))) return [];
+    // a string the game wrote into a field reserved with the '@' placeholder font: drawn with the system font
+    if (!la.la3 && isPlaceholderFont(font) && !isRuntimeTextField(font, st.text)) {
+      const cell = font.glyphs.get('@'), boxW = st.wh[0] ? st.wh[0][0] / 16 : 0;
+      const img = systemText(new TextDecoder('utf-8').decode(st.text), cell[1] / 16, boxW, mode);
+      if (!img) return [];
+      const lx = x / 16, ly = y / 16;
+      const pts = [[lx, ly], [lx + img.w, ly], [lx + img.w, ly + img.h], [lx, ly + img.h]]
+        .map(([px, py]) => [M[0] * px + M[1] * py + M[2], M[3] * px + M[4] * py + M[5]]);
+      const W = img.w * 2, H = img.h * 2;
+      return [{ kind: 'fan', pts, uv: [[0, 0], [W, 0], [W, H], [0, H]], tex: img.key, cols: Array(4).fill(col), blend: st.blend, id: o.id }];
+    }
     let letters = this.layout(font, st.text, st.wh[0] ? st.wh[0][0] : 0, space, mode);
     let cols = letters.map(() => col);
     if (o.type === 11) {

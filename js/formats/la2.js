@@ -291,6 +291,36 @@ export class LA2 {
     }
     return out;
   }
+  /** Layer actions: an action whose every animated object no other action animates is a layer the game keeps
+   *  running under the actions that animate those objects' parents (rule_anime: the soldiers' run cycle #2b7872 and
+   *  goals #925b6e under every rule). Numbered families (hashes that differ only in the low byte) are per-slot
+   *  alternatives and are left out unless `families`. Returns the layer actions for `action` (-1: all of them). */
+  layerActions(action = -1, { families = false } = {}) {
+    if (!this._layers_of) {
+      const touch = new Map(), byId = new Map(this.objects.map(o => [o.id, o]));
+      this.actions.forEach((a, i) => a.tracks.forEach(t => (touch.get(t.object) || touch.set(t.object, new Set()).get(t.object)).add(i)));
+      const all = this.actions.map((a, i) => a.tracks.length && a.tracks.every(t => touch.get(t.object).size === 1) ? i : -1).filter(i => i >= 0);
+      const high = i => this.actionHash.has(i) ? this.actionHash.get(i) >>> 8 : -1;
+      const owners = all.filter(i => high(i) < 0 || all.every(j => j === i || high(j) !== high(i)));
+      const mains = new Map();
+      for (const o of all) {
+        const set = new Set();
+        for (const t of this.actions[o].tracks) {
+          let ob = byId.get(t.object);
+          for (let d = 0; ob && d < 64; d++) {
+            const p = byId.get(ob.parent);
+            if (!p || p === ob) break;
+            for (const j of touch.get(p.id) || []) if (j !== o) set.add(j);
+            ob = p;
+          }
+        }
+        mains.set(o, set);
+      }
+      this._layers_of = { all, owners, mains };
+    }
+    const { all, owners, mains } = this._layers_of, list = families ? all : owners;
+    return action < 0 ? list.slice() : list.filter(o => o !== action && mains.get(o).has(action));
+  }
   _fonts() {
     // font {u32 strcode, u16 cells, u16 size}; cell {u16 w, u16 h (1/16 px), u16 u0, u16 u1, u16 v0, u16 v1
     // (0..65535 of the font texture), char[4] code}
